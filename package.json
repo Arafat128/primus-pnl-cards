@@ -1,0 +1,13 @@
+{
+  "name": "primus-pnl-cards",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=server && npm run build --workspace=web",
+    "test:server": "npm run test --workspace=server"
+  }
+}

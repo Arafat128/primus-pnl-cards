@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+:root {
+  --bg-base: #070a0f;
+  --bg-surface: #0d121a;
+  --bg-elevated: #121924;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --text-primary: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent-green: #10b981;
+  --accent-red: #f43f5e;
+}
+
+html,
+body {
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+.terminal-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+.card-foil {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(16, 185, 129, 0.16), transparent 46%),
+    radial-gradient(circle at 88% 90%, rgba(56, 189, 248, 0.12), transparent 48%),
+    linear-gradient(145deg, #0d141f 0%, #090d14 55%, #0c121b 100%);
+}
