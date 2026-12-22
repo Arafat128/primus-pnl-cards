@@ -75,7 +75,7 @@ function makeConfig(dataFilePath: string, rateLimitMax = 20): AppConfig {
     trustProxy: 1,
     chainId: 97,
     rpcUrl: "https://bsc-testnet-rpc.publicnode.com",
-    registryAddress: "0xD7A9F90a139a6b1359e4e86cc18e3b36c411FE20",
+    registryAddress: "0x7CD8530E542D99C63FDE46144A5D6369A983eA00",
     primusVerifierAddress: "0x094CF04C4e59f30773FFeC1bb467f92B8D5904Ad",
     primusAppId: "app_test",
     primusAppSecret: "secret_test",

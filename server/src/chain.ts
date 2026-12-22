@@ -262,7 +262,15 @@ export class ViemChainService implements ChainService {
     receiptId: number,
     txHash: `0x${string}`
   ): Promise<{ verified: true; trader: `0x${string}`; proofHash: `0x${string}` }> {
-    const receipt = await this.publicClient.getTransactionReceipt({ hash: txHash });
+    let receipt;
+    try {
+      receipt = await this.publicClient.getTransactionReceipt({ hash: txHash });
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === "TransactionReceiptNotFoundError") {
+        throw new ValidationError(`Transaction receipt not found on-chain for ${txHash}`, 404);
+      }
+      throw err;
+    }
     if (receipt.status !== "success") {
       throw new ValidationError("Transaction did not succeed on-chain", 400);
     }

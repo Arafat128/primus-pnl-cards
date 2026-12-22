@@ -10,13 +10,13 @@ export const PRESET_TRADERS: PresetTrader[] = [
     tag: "Protocol Liquidity Vault",
   },
   {
-    label: "Hyperliquid Top Whale #1",
+    label: "Hyperliquid Top Whale 1",
     address: "0x85eCf584F25dB6F146718B86d493E33C5aF72052",
     venue: "hyperliquid",
     tag: "Leaderboard Perps Trader",
   },
   {
-    label: "Hyperliquid Top Whale #2",
+    label: "Hyperliquid Top Whale 2",
     address: "0x7839E2f2C375Dd2935193F2736167514EfFF9916",
     venue: "hyperliquid",
     tag: "Leaderboard Perps Trader",
@@ -74,7 +74,7 @@ export const VENUE_TEMPLATES: VenueTemplate[] = [
     requiresAuth: true,
     responseResolves: [
       { keyName: "accountValue", parseType: "json", parsePath: "$.data[0].totalEq" },
-      { keyName: "pnl", parseType: "json", parsePath: "$.data[0].uTime" },
+      { keyName: "pnl", parseType: "json", parsePath: "$.data[0].upl" },
     ],
     extensionNote:
       "Run via @primuslabs/zktls-js-sdk + Primus Browser Extension while signed in to OKX.",

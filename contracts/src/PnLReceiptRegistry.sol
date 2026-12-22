@@ -83,7 +83,7 @@ contract PnLReceiptRegistry {
             _validateHyperliquidResolves(att.reponseResolve);
             (accountValueUsd, pnlUsd, metricSummary) = _extractHyperliquidMetrics(dataBytes);
         } else {
-            if (att.reponseResolve.length == 0) revert InvalidResponseResolve();
+            _validateCexResolves(venue, att.reponseResolve);
             (accountValueUsd, pnlUsd, metricSummary) = _extractCexMetrics(dataBytes, venue);
         }
 
@@ -205,6 +205,7 @@ contract PnLReceiptRegistry {
 
             (bool userFound, bytes memory userBytes, bool userIsStr) = _extractTopLevelJsonField(bodyBytes, "user");
             if (!userFound || !userIsStr) revert InvalidRequestBody();
+            if (_countTopLevelJsonKeys(bodyBytes) != 2) revert InvalidRequestBody();
             trader = _parseHexAddress(userBytes);
             if (trader == address(0)) revert InvalidRequestBody();
 
@@ -215,19 +216,17 @@ contract PnLReceiptRegistry {
             return ("hyperliquid", trader, true);
         }
 
-        // Private CEX browser-extension templates (Binance, OKX, Bybit).
-        if (methodHash != keccak256("GET") && methodHash != keccak256("POST")) {
+        // Private CEX browser-extension templates (Binance, OKX, Bybit): exact authenticated endpoints only.
+        if (methodHash != keccak256("GET")) {
             revert InvalidHttpMethod();
         }
 
-        if (
-            _startsWith(urlBytes, "https://api.binance.com/")
-                || _startsWith(urlBytes, "https://fapi.binance.com/")
-        ) {
+        bytes32 urlHash = keccak256(urlBytes);
+        if (urlHash == keccak256("https://fapi.binance.com/fapi/v2/account")) {
             venue = "binance";
-        } else if (_startsWith(urlBytes, "https://www.okx.com/api/v5/")) {
+        } else if (urlHash == keccak256("https://www.okx.com/api/v5/account/balance")) {
             venue = "okx";
-        } else if (_startsWith(urlBytes, "https://api.bybit.com/v5/")) {
+        } else if (urlHash == keccak256("https://api.bybit.com/v5/account/wallet-balance?accountType=UNIFIED")) {
             venue = "bybit";
         } else {
             revert UnsupportedVenueUrl();
@@ -242,6 +241,9 @@ contract PnLReceiptRegistry {
 
     function _validateHyperliquidResolves(AttNetworkResponseResolve[] calldata resolves) internal pure {
         uint256 accountValueCount = 0;
+        uint256 ntlCount = 0;
+        uint256 wdCount = 0;
+        uint256 marginCount = 0;
         bytes32 avKey = keccak256("accountValue");
         bytes32 avPath = keccak256("$.marginSummary.accountValue");
         bytes32 ntlKey = keccak256("totalNtlPos");
@@ -252,6 +254,10 @@ contract PnLReceiptRegistry {
         bytes32 marginPath = keccak256("$.marginSummary.totalMarginUsed");
 
         for (uint256 i = 0; i < resolves.length; i++) {
+            bytes32 ptHash = keccak256(bytes(resolves[i].parseType));
+            if (ptHash != keccak256("") && ptHash != keccak256("json")) {
+                revert InvalidResponseResolve();
+            }
             bytes32 kHash = keccak256(bytes(resolves[i].keyName));
             bytes32 pHash = keccak256(bytes(resolves[i].parsePath));
             if (kHash == avKey) {
@@ -259,14 +265,21 @@ contract PnLReceiptRegistry {
                 accountValueCount++;
             } else if (kHash == ntlKey) {
                 if (pHash != ntlPath) revert InvalidResponseResolve();
+                ntlCount++;
             } else if (kHash == wdKey) {
                 if (pHash != wdPath) revert InvalidResponseResolve();
+                wdCount++;
             } else if (kHash == marginKey) {
                 if (pHash != marginPath) revert InvalidResponseResolve();
+                marginCount++;
+            } else {
+                revert InvalidResponseResolve();
             }
         }
 
-        if (accountValueCount != 1) revert InvalidResponseResolve();
+        if (accountValueCount != 1 || ntlCount > 1 || wdCount > 1 || marginCount > 1) {
+            revert InvalidResponseResolve();
+        }
     }
 
     function _extractHyperliquidMetrics(bytes memory dataBytes)
@@ -303,6 +316,53 @@ contract PnLReceiptRegistry {
             ";marginUsed=",
             mFound ? string(mVal) : "0"
         );
+    }
+
+    function _validateCexResolves(string memory venue, AttNetworkResponseResolve[] calldata resolves) internal pure {
+        if (resolves.length == 0) revert InvalidResponseResolve();
+
+        bytes32 venueHash = keccak256(bytes(venue));
+        bytes32 expectedAvPath;
+        bytes32 expectedPnlPath;
+        if (venueHash == keccak256("binance")) {
+            expectedAvPath = keccak256("$.totalWalletBalance");
+            expectedPnlPath = keccak256("$.totalUnrealizedProfit");
+        } else if (venueHash == keccak256("okx")) {
+            expectedAvPath = keccak256("$.data[0].totalEq");
+            expectedPnlPath = keccak256("$.data[0].upl");
+        } else if (venueHash == keccak256("bybit")) {
+            expectedAvPath = keccak256("$.result.list[0].totalEquity");
+            expectedPnlPath = keccak256("$.result.list[0].totalPerpUPL");
+        } else {
+            revert UnsupportedVenueUrl();
+        }
+
+        bytes32 avKey = keccak256("accountValue");
+        bytes32 pnlKey = keccak256("pnl");
+        uint256 avCount = 0;
+        uint256 pnlCount = 0;
+
+        for (uint256 i = 0; i < resolves.length; i++) {
+            bytes32 ptHash = keccak256(bytes(resolves[i].parseType));
+            if (ptHash != keccak256("") && ptHash != keccak256("json")) {
+                revert InvalidResponseResolve();
+            }
+            bytes32 kHash = keccak256(bytes(resolves[i].keyName));
+            bytes32 pHash = keccak256(bytes(resolves[i].parsePath));
+            if (kHash == avKey) {
+                if (pHash != expectedAvPath) revert InvalidResponseResolve();
+                avCount++;
+            } else if (kHash == pnlKey) {
+                if (pHash != expectedPnlPath) revert InvalidResponseResolve();
+                pnlCount++;
+            } else {
+                revert InvalidResponseResolve();
+            }
+        }
+
+        if (avCount > 1 || pnlCount > 1 || (avCount == 0 && pnlCount == 0)) {
+            revert InvalidResponseResolve();
+        }
     }
 
     function _extractCexMetrics(bytes memory dataBytes, string memory venue)
@@ -454,6 +514,57 @@ contract PnLReceiptRegistry {
         return i;
     }
 
+    /// @dev Counts top-level keys in a validated JSON object (rejects escaped keys).
+    function _countTopLevelJsonKeys(bytes memory json) internal pure returns (uint256 count) {
+        uint256 i = _skipWs(json, 0);
+        if (i >= json.length || json[i] != 0x7b) revert InvalidJsonData();
+        i = _skipWs(json, i + 1);
+        if (i < json.length && json[i] == 0x7d) return 0;
+
+        while (true) {
+            bytes memory key;
+            (key, i) = _readJsonString(json, i);
+            for (uint256 k = 0; k < key.length; k++) {
+                if (key[k] == 0x5c) revert InvalidJsonData();
+            }
+            count++;
+            i = _skipWs(json, i);
+            if (i >= json.length || json[i] != 0x3a) revert InvalidJsonData();
+            i = _skipWs(json, i + 1);
+            if (i >= json.length) revert InvalidJsonData();
+
+            bytes1 c = json[i];
+            if (c == 0x22) {
+                (, i) = _readJsonString(json, i);
+            } else if (c == 0x7b || c == 0x5b) {
+                i = _skipNestedJson(json, i);
+            } else {
+                uint256 start = i;
+                while (i < json.length) {
+                    bytes1 vc = json[i];
+                    if (vc == 0x2c || vc == 0x7d || vc == 0x20 || vc == 0x09 || vc == 0x0a || vc == 0x0d) {
+                        break;
+                    }
+                    i++;
+                }
+                if (i == start) revert InvalidJsonData();
+            }
+
+            i = _skipWs(json, i);
+            if (i >= json.length) revert InvalidJsonData();
+            if (json[i] == 0x2c) {
+                i = _skipWs(json, i + 1);
+                continue;
+            }
+            if (json[i] == 0x7d) {
+                i = _skipWs(json, i + 1);
+                if (i != json.length) revert InvalidJsonData();
+                return count;
+            }
+            revert InvalidJsonData();
+        }
+    }
+
     /// @dev Strictly parses a top-level JSON object and extracts the value for targetKey.
     ///      Reverts on malformed JSON, trailing characters, or duplicate occurrences of targetKey.
     function _extractTopLevelJsonField(bytes memory json, bytes memory targetKey)
@@ -476,6 +587,9 @@ contract PnLReceiptRegistry {
         while (true) {
             bytes memory key;
             (key, i) = _readJsonString(json, i);
+            for (uint256 k = 0; k < key.length; k++) {
+                if (key[k] == 0x5c) revert InvalidJsonData(); // reject escaped keys (e.g. \u0075ser)
+            }
             i = _skipWs(json, i);
             if (i >= json.length || json[i] != 0x3a) revert InvalidJsonData();
             i = _skipWs(json, i + 1);

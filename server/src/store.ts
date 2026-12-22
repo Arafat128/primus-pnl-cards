@@ -66,9 +66,12 @@ export class AtomicJsonMetadataStore implements MetadataStore {
     const task = this.writeQueue.then(async () => {
       const map = await this.readMap();
       const existing = map[String(receiptId)];
+      const cleanPatch = Object.fromEntries(
+        Object.entries(patch).filter(([, v]) => v !== undefined)
+      ) as Partial<Omit<ReceiptMetadata, "receiptId" | "updatedAt">>;
       const next: ReceiptMetadata = {
         ...existing,
-        ...patch,
+        ...cleanPatch,
         receiptId,
         updatedAt: new Date().toISOString(),
       };

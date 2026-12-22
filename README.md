@@ -15,7 +15,7 @@ Receipt-backed cryptographic trader equity & PnL cards powered by **Primus zkTLS
 
 | Contract | Address |
 | --- | --- |
-| `PnLReceiptRegistry` | `0xD7A9F90a139a6b1359e4e86cc18e3b36c411FE20` |
+| `PnLReceiptRegistry` | `0x7CD8530E542D99C63FDE46144A5D6369A983eA00` |
 | `IPrimusZKTLS` (Official Primus Verifier) | `0x094CF04C4e59f30773FFeC1bb467f92B8D5904Ad` |
 
 ## Quick Start

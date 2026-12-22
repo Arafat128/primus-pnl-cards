@@ -93,7 +93,11 @@ export function createStrictCorsMiddleware(allowedOrigins: string[]) {
   };
 }
 
-export function createRateLimiter(windowMs: number, maxRequests: number) {
+export function createRateLimiter(
+  windowMs: number,
+  maxRequests: number,
+  maxBuckets = 10_000
+) {
   const buckets = new Map<string, { count: number; resetAt: number }>();
 
   return (req: Request, res: Response, next: NextFunction): void => {
@@ -101,11 +105,25 @@ export function createRateLimiter(windowMs: number, maxRequests: number) {
     const now = Date.now();
     const existing = buckets.get(key);
     if (!existing || now >= existing.resetAt) {
+      if (existing) {
+        buckets.delete(key);
+      } else if (buckets.size >= maxBuckets) {
+        for (const [k, v] of buckets) {
+          if (now >= v.resetAt) buckets.delete(k);
+        }
+        while (buckets.size >= maxBuckets) {
+          const oldest = buckets.keys().next().value;
+          if (oldest === undefined) break;
+          buckets.delete(oldest);
+        }
+      }
       buckets.set(key, { count: 1, resetAt: now + windowMs });
       next();
       return;
     }
+    buckets.delete(key);
     existing.count += 1;
+    buckets.set(key, existing);
     if (existing.count > maxRequests) {
       const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
       res.setHeader("Retry-After", String(retryAfterSec));

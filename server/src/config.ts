@@ -37,7 +37,7 @@ export function loadConfig(): AppConfig {
     chainId: Number(process.env.CHAIN_ID ?? 97),
     rpcUrl: process.env.RPC_URL ?? "https://bsc-testnet-rpc.publicnode.com",
     registryAddress: (process.env.REGISTRY_ADDRESS ??
-      "0xD7A9F90a139a6b1359e4e86cc18e3b36c411FE20") as `0x${string}`,
+      "0x7CD8530E542D99C63FDE46144A5D6369A983eA00") as `0x${string}`,
     primusVerifierAddress: (process.env.PRIMUS_VERIFIER_ADDRESS ??
       "0x094CF04C4e59f30773FFeC1bb467f92B8D5904Ad") as `0x${string}`,
     primusAppId: (process.env.PRIMUS_APP_ID ?? "").trim(),

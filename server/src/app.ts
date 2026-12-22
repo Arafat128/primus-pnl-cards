@@ -106,8 +106,12 @@ export function createApp(deps: AppDeps): Express {
 
   app.get("/api/receipts", async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const offset = Math.max(0, Number(req.query.offset ?? 0) || 0);
-      const limit = Math.min(100, Math.max(1, Number(req.query.limit ?? 50) || 50));
+      const rawOffset = Number(req.query.offset ?? 0);
+      const rawLimit = Number(req.query.limit ?? 50);
+      const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0;
+      const limit = Number.isFinite(rawLimit)
+        ? Math.min(100, Math.max(1, Math.trunc(rawLimit)))
+        : 50;
       const [onChain, allMeta, total] = await Promise.all([
         chain.getReceipts(offset, limit),
         store.getAll(),
@@ -194,7 +198,7 @@ export function createApp(deps: AppDeps): Express {
     }
   });
 
-  app.post("/api/record-anchor/:id", async (req: Request, res: Response, next: NextFunction) => {
+  app.post("/api/record-anchor/:id", proveLimiter, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const receiptId = validateReceiptId(req.params.id);
       const txHash = validateTxHash(req.body?.txHash);
@@ -205,8 +209,10 @@ export function createApp(deps: AppDeps): Express {
 
       const existing = await store.get(receiptId);
       const updated = await store.upsert(receiptId, {
-        anchorTxHash: txHash,
-        traderLabel: traderLabel ?? existing?.traderLabel,
+        anchorTxHash: existing?.anchorTxHash ?? txHash,
+        ...(existing?.traderLabel === undefined && !existing?.anchorTxHash && traderLabel !== undefined
+          ? { traderLabel }
+          : {}),
       });
 
       res.json({
@@ -230,9 +236,23 @@ export function createApp(deps: AppDeps): Express {
       res.status(404).json({ error: err.message });
       return;
     }
-    const message = err instanceof Error ? err.message : "Internal server error";
-    const status = message.toLowerCase().includes("timeout") ? 504 : 502;
-    res.status(status).json({ error: message });
+    if (
+      err &&
+      typeof err === "object" &&
+      "status" in err &&
+      ((err as { status?: unknown }).status === 400 || (err as { status?: unknown }).status === 413)
+    ) {
+      const status = (err as { status: number }).status;
+      res.status(status).json({
+        error: status === 413 ? "Request payload too large" : "Malformed JSON request body",
+      });
+      return;
+    }
+    const rawMessage = err instanceof Error ? err.message : "Internal server error";
+    const status = rawMessage.toLowerCase().includes("timeout") ? 504 : 502;
+    res.status(status).json({
+      error: status === 504 ? "Upstream request timed out" : "Upstream service error",
+    });
   });
 
   return app;

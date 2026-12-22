@@ -33,7 +33,7 @@ const FALLBACK_PRESETS: PresetTrader[] = [
     tag: "Protocol Liquidity Vault",
   },
   {
-    label: "Hyperliquid Top Whale #1",
+    label: "Hyperliquid Top Whale 1",
     address: "0x85eCf584F25dB6F146718B86d493E33C5aF72052",
     venue: "hyperliquid",
     tag: "Leaderboard Perps Trader",
@@ -62,12 +62,24 @@ export function HomeClient() {
   async function refreshData() {
     setFeedError(null);
     try {
-      const [tplRes, recRes] = await Promise.all([fetchTemplates(), fetchReceipts(30)]);
-      setTemplates(tplRes.templates);
-      if (tplRes.presetTraders.length > 0) setPresets(tplRes.presetTraders);
-      setReceipts(recRes.receipts);
-    } catch (err) {
-      setFeedError(err instanceof Error ? err.message : "Failed to load on-chain receipts.");
+      const [tplOutcome, recOutcome] = await Promise.allSettled([
+        fetchTemplates(),
+        fetchReceipts(30),
+      ]);
+      if (tplOutcome.status === "fulfilled") {
+        setTemplates(tplOutcome.value.templates);
+        if (tplOutcome.value.presetTraders.length > 0) setPresets(tplOutcome.value.presetTraders);
+      }
+      if (recOutcome.status === "fulfilled") {
+        setReceipts(recOutcome.value.receipts);
+      } else {
+        const err = recOutcome.reason;
+        setFeedError(err instanceof Error ? err.message : "Failed to load on-chain receipts.");
+      }
+      if (tplOutcome.status === "rejected" && recOutcome.status === "fulfilled") {
+        const err = tplOutcome.reason;
+        setFeedError(err instanceof Error ? err.message : "Failed to load venue templates.");
+      }
     } finally {
       setLoadingFeed(false);
     }
