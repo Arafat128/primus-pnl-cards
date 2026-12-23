@@ -123,18 +123,54 @@ function parseAssetPositions(raw: unknown): unknown[] {
   throw new ValidationError("Attestation is missing Hyperliquid assetPositions", 502);
 }
 
-function formatPnlSum(total: number): string {
-  if (!Number.isFinite(total)) {
-    throw new ValidationError("Hyperliquid unrealized PnL sum is not finite", 502);
+const PNL_DECIMALS = 12;
+const PNL_SCALE = 10n ** BigInt(PNL_DECIMALS);
+const MAX_HL_POSITIONS = 512;
+const MAX_METRIC_LEN = 48;
+const DECIMAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+function parseSignedDecimalScaled(raw: string): bigint {
+  if (raw.length === 0 || raw.length > MAX_METRIC_LEN || !DECIMAL_RE.test(raw)) {
+    throw new ValidationError("Hyperliquid unrealizedPnl is not a valid decimal", 502);
   }
-  if (Object.is(total, -0) || total === 0) return "0";
-  const asFixed = total.toFixed(12).replace(/\.?0+$/, "");
-  return asFixed === "-0" ? "0" : asFixed;
+  let sign = 1n;
+  let body = raw;
+  if (body.startsWith("-")) {
+    sign = -1n;
+    body = body.slice(1);
+  } else if (body.startsWith("+")) {
+    body = body.slice(1);
+  }
+  const dotIdx = body.indexOf(".");
+  const intStr = dotIdx === -1 ? body : body.slice(0, dotIdx);
+  const fracStr = dotIdx === -1 ? "" : body.slice(dotIdx + 1);
+  if (fracStr.length > PNL_DECIMALS) {
+    throw new ValidationError("Hyperliquid unrealizedPnl exceeds 12 decimal places", 502);
+  }
+  const intPart = intStr.length > 0 ? BigInt(intStr) : 0n;
+  const fracPart = fracStr.length > 0 ? BigInt(fracStr.padEnd(PNL_DECIMALS, "0")) : 0n;
+  return sign * (intPart * PNL_SCALE + fracPart);
+}
+
+function formatScaledDecimal(total: bigint): string {
+  if (total === 0n) return "0";
+  const negative = total < 0n;
+  const abs = negative ? -total : total;
+  const intPart = abs / PNL_SCALE;
+  const fracPart = abs % PNL_SCALE;
+  if (fracPart === 0n) {
+    return negative ? `-${intPart}` : `${intPart}`;
+  }
+  const fracStr = fracPart.toString().padStart(PNL_DECIMALS, "0").replace(/0+$/, "");
+  return negative ? `-${intPart}.${fracStr}` : `${intPart}.${fracStr}`;
 }
 
 export function sumHyperliquidUnrealizedPnl(assetPositions: unknown): string {
   const positions = parseAssetPositions(assetPositions);
-  let total = 0;
+  if (positions.length > MAX_HL_POSITIONS) {
+    throw new ValidationError("Hyperliquid assetPositions exceeds maximum supported count", 502);
+  }
+  let total = 0n;
   for (const entry of positions) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
       throw new ValidationError("Hyperliquid assetPositions entry is invalid", 502);
@@ -147,13 +183,9 @@ export function sumHyperliquidUnrealizedPnl(assetPositions: unknown): string {
     if (pnlRaw === null) {
       throw new ValidationError("Hyperliquid position is missing unrealizedPnl", 502);
     }
-    const pnl = Number(pnlRaw);
-    if (!Number.isFinite(pnl)) {
-      throw new ValidationError("Hyperliquid unrealizedPnl is not numeric", 502);
-    }
-    total += pnl;
+    total += parseSignedDecimalScaled(pnlRaw);
   }
-  return formatPnlSum(total);
+  return formatScaledDecimal(total);
 }
 
 export function extractHyperliquidClaims(att: PrimusAttestation): {
