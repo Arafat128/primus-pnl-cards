@@ -32,8 +32,9 @@ contract W1HyperliquidBodyUnicodeEscapeAndExtraKeysTest is Test {
         pure
         returns (Attestation memory att)
     {
-        AttNetworkResponseResolve[] memory resolves = new AttNetworkResponseResolve[](1);
+        AttNetworkResponseResolve[] memory resolves = new AttNetworkResponseResolve[](2);
         resolves[0] = AttNetworkResponseResolve("accountValue", "json", "$.marginSummary.accountValue");
+        resolves[1] = AttNetworkResponseResolve("assetPositions", "json", "$.assetPositions");
 
         Attestor[] memory attestors = new Attestor[](1);
         attestors[0] = Attestor(address(0x5Ed3176045F68617B0958a61ac1868875C98C14d), "https://primuslabs.xyz");
@@ -83,7 +84,7 @@ contract W1HyperliquidBodyUnicodeEscapeAndExtraKeysTest is Test {
             '{"type":"clearinghouseState","user":"0x000000000000000000000000000000000000beef"}';
         Attestation memory att = _hlAttWithBodyAndData(
             body,
-            '{"accountValue":"100.00","\\u0061ccountValue":"999999.00"}'
+            '{"accountValue":"100.00","\\u0061ccountValue":"999999.00","assetPositions":[]}'
         );
 
         vm.expectRevert(PnLReceiptRegistry.InvalidJsonData.selector);

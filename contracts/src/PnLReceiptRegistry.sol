@@ -29,6 +29,8 @@ contract PnLReceiptRegistry {
     uint64 public constant MAX_FUTURE_SKEW = 5 minutes;
     uint256 public constant MAX_PAGE_LIMIT = 100;
     uint256 public constant MAX_METRIC_LEN = 48;
+    uint256 public constant MAX_HL_POSITIONS = 512;
+    uint256 internal constant PNL_SCALE = 1e12;
 
     PnLReceipt[] private _receipts;
     mapping(bytes32 => bool) public usedProofs;
@@ -244,6 +246,7 @@ contract PnLReceiptRegistry {
         uint256 ntlCount = 0;
         uint256 wdCount = 0;
         uint256 marginCount = 0;
+        uint256 positionsCount = 0;
         bytes32 avKey = keccak256("accountValue");
         bytes32 avPath = keccak256("$.marginSummary.accountValue");
         bytes32 ntlKey = keccak256("totalNtlPos");
@@ -252,6 +255,10 @@ contract PnLReceiptRegistry {
         bytes32 wdPath = keccak256("$.withdrawable");
         bytes32 marginKey = keccak256("totalMarginUsed");
         bytes32 marginPath = keccak256("$.marginSummary.totalMarginUsed");
+        // Hyperliquid has no top-level `pnl`. Unrealized PnL lives on each open
+        // position, so the attested payload must include the full positions array.
+        bytes32 positionsKey = keccak256("assetPositions");
+        bytes32 positionsPath = keccak256("$.assetPositions");
 
         for (uint256 i = 0; i < resolves.length; i++) {
             bytes32 ptHash = keccak256(bytes(resolves[i].parseType));
@@ -272,12 +279,18 @@ contract PnLReceiptRegistry {
             } else if (kHash == marginKey) {
                 if (pHash != marginPath) revert InvalidResponseResolve();
                 marginCount++;
+            } else if (kHash == positionsKey) {
+                if (pHash != positionsPath) revert InvalidResponseResolve();
+                positionsCount++;
             } else {
                 revert InvalidResponseResolve();
             }
         }
 
-        if (accountValueCount != 1 || ntlCount > 1 || wdCount > 1 || marginCount > 1) {
+        if (
+            accountValueCount != 1 || positionsCount != 1 || ntlCount > 1 || wdCount > 1
+                || marginCount > 1
+        ) {
             revert InvalidResponseResolve();
         }
     }
@@ -291,13 +304,9 @@ contract PnLReceiptRegistry {
         if (!avFound || !_isValidDecimalString(avVal)) revert InvalidMetricValue();
         accountValueUsd = string(avVal);
 
-        (bool pnlFound, bytes memory pnlVal,) = _extractTopLevelJsonField(dataBytes, "pnl");
-        if (pnlFound) {
-            if (!_isValidDecimalString(pnlVal)) revert InvalidMetricValue();
-            pnlUsd = string(pnlVal);
-        } else {
-            pnlUsd = "0";
-        }
+        // Ignore any unbound top-level `pnl` key. Real Hyperliquid PnL is the sum of
+        // attested `assetPositions[*].position.unrealizedPnl` values.
+        pnlUsd = _sumHyperliquidUnrealizedPnl(dataBytes);
 
         (bool wdFound, bytes memory wdVal,) = _extractTopLevelJsonField(dataBytes, "withdrawable");
         if (wdFound && !_isValidDecimalString(wdVal)) revert InvalidMetricValue();
@@ -396,6 +405,259 @@ contract PnLReceiptRegistry {
         }
 
         metricSummary = string.concat("venue=", venue, ";source=cex-extension");
+    }
+
+    /// @dev Sums unrealizedPnl across the attested Hyperliquid assetPositions array.
+    function _sumHyperliquidUnrealizedPnl(bytes memory dataBytes) internal pure returns (string memory) {
+        (bool found, bytes memory raw, bool isString) = _extractTopLevelJsonRaw(dataBytes, "assetPositions");
+        if (!found) revert InvalidMetricValue();
+
+        bytes memory positionsJson = raw;
+        if (isString) {
+            positionsJson = _unescapeJsonString(raw);
+        }
+        uint256 i = _skipWs(positionsJson, 0);
+        if (i >= positionsJson.length || positionsJson[i] != 0x5b) revert InvalidJsonData();
+
+        int256 total = 0;
+        uint256 count = 0;
+        i = _skipWs(positionsJson, i + 1);
+        if (i < positionsJson.length && positionsJson[i] == 0x5d) {
+            i = _skipWs(positionsJson, i + 1);
+            if (i != positionsJson.length) revert InvalidJsonData();
+            return "0";
+        }
+
+        while (true) {
+            if (count >= MAX_HL_POSITIONS) revert InvalidMetricValue();
+            i = _skipWs(positionsJson, i);
+            if (i >= positionsJson.length || positionsJson[i] != 0x7b) revert InvalidJsonData();
+            uint256 objEnd = _skipNestedJson(positionsJson, i);
+            bytes memory entry = _slice(positionsJson, i, objEnd);
+            total += _unrealizedPnlFromPositionEntry(entry);
+            count++;
+
+            i = _skipWs(positionsJson, objEnd);
+            if (i >= positionsJson.length) revert InvalidJsonData();
+            if (positionsJson[i] == 0x2c) {
+                i++;
+                continue;
+            }
+            if (positionsJson[i] == 0x5d) {
+                i = _skipWs(positionsJson, i + 1);
+                if (i != positionsJson.length) revert InvalidJsonData();
+                return _formatSignedDecimal(total);
+            }
+            revert InvalidJsonData();
+        }
+        revert InvalidJsonData();
+    }
+
+    function _unrealizedPnlFromPositionEntry(bytes memory entry) internal pure returns (int256) {
+        (bool posFound, bytes memory posRaw, bool posIsString) = _extractTopLevelJsonRaw(entry, "position");
+        if (!posFound || posIsString) revert InvalidMetricValue();
+        (bool pnlFound, bytes memory pnlRaw,) = _extractTopLevelJsonRaw(posRaw, "unrealizedPnl");
+        if (!pnlFound) revert InvalidMetricValue();
+        if (!_isValidDecimalString(pnlRaw)) revert InvalidMetricValue();
+        return _parseSignedDecimal(pnlRaw);
+    }
+
+    function _parseSignedDecimal(bytes memory b) internal pure returns (int256) {
+        uint256 len = b.length;
+        uint256 i = 0;
+        int256 sign = 1;
+        if (b[0] == 0x2d) {
+            sign = -1;
+            i = 1;
+        } else if (b[0] == 0x2b) {
+            i = 1;
+        }
+
+        uint256 intPart = 0;
+        bool seenDot = false;
+        uint256 fracDigits = 0;
+        uint256 fracPart = 0;
+        for (; i < len; i++) {
+            bytes1 c = b[i];
+            if (c == 0x2e) {
+                seenDot = true;
+                continue;
+            }
+            uint256 digit = uint256(uint8(c) - 48);
+            if (!seenDot) {
+                intPart = intPart * 10 + digit;
+            } else {
+                if (fracDigits >= 12) revert InvalidMetricValue();
+                fracPart = fracPart * 10 + digit;
+                fracDigits++;
+            }
+        }
+        while (fracDigits < 12) {
+            fracPart *= 10;
+            fracDigits++;
+        }
+        uint256 scaled = intPart * PNL_SCALE + fracPart;
+        int256 signedScaled = int256(scaled);
+        return sign < 0 ? -signedScaled : signedScaled;
+    }
+
+    function _formatSignedDecimal(int256 value) internal pure returns (string memory) {
+        if (value == 0) return "0";
+        bool negative = value < 0;
+        uint256 absVal = uint256(negative ? -value : value);
+        uint256 intPart = absVal / PNL_SCALE;
+        uint256 fracPart = absVal % PNL_SCALE;
+
+        string memory intStr = _uintToString(intPart);
+        if (fracPart == 0) {
+            return negative ? string.concat("-", intStr) : intStr;
+        }
+
+        bytes memory fracBuf = new bytes(12);
+        for (uint256 i = 0; i < 12; i++) {
+            fracBuf[11 - i] = bytes1(uint8(48 + (fracPart % 10)));
+            fracPart /= 10;
+        }
+        uint256 fracLen = 12;
+        while (fracLen > 0 && fracBuf[fracLen - 1] == 0x30) {
+            fracLen--;
+        }
+        bytes memory fracTrimmed = new bytes(fracLen);
+        for (uint256 j = 0; j < fracLen; j++) {
+            fracTrimmed[j] = fracBuf[j];
+        }
+        return negative
+            ? string.concat("-", intStr, ".", string(fracTrimmed))
+            : string.concat(intStr, ".", string(fracTrimmed));
+    }
+
+    function _uintToString(uint256 value) internal pure returns (string memory) {
+        if (value == 0) return "0";
+        uint256 temp = value;
+        uint256 digits;
+        while (temp != 0) {
+            digits++;
+            temp /= 10;
+        }
+        bytes memory buf = new bytes(digits);
+        while (value != 0) {
+            digits--;
+            buf[digits] = bytes1(uint8(48 + (value % 10)));
+            value /= 10;
+        }
+        return string(buf);
+    }
+
+    function _slice(bytes memory b, uint256 start, uint256 end) internal pure returns (bytes memory out) {
+        if (end < start || end > b.length) revert InvalidJsonData();
+        uint256 len = end - start;
+        out = new bytes(len);
+        for (uint256 i = 0; i < len; i++) {
+            out[i] = b[start + i];
+        }
+    }
+
+    function _unescapeJsonString(bytes memory s) internal pure returns (bytes memory out) {
+        bytes memory buf = new bytes(s.length);
+        uint256 n = 0;
+        for (uint256 i = 0; i < s.length; i++) {
+            if (s[i] == 0x5c) {
+                i++;
+                if (i >= s.length) revert InvalidJsonData();
+                bytes1 c = s[i];
+                if (c == 0x22 || c == 0x5c || c == 0x2f) {
+                    buf[n++] = c;
+                } else if (c == 0x6e) {
+                    buf[n++] = 0x0a;
+                } else if (c == 0x74) {
+                    buf[n++] = 0x09;
+                } else if (c == 0x72) {
+                    buf[n++] = 0x0d;
+                } else {
+                    revert InvalidJsonData();
+                }
+            } else {
+                buf[n++] = s[i];
+            }
+        }
+        out = new bytes(n);
+        for (uint256 j = 0; j < n; j++) {
+            out[j] = buf[j];
+        }
+    }
+
+    /// @dev Like `_extractTopLevelJsonField`, but returns nested arrays/objects as raw JSON slices.
+    function _extractTopLevelJsonRaw(bytes memory json, bytes memory targetKey)
+        internal
+        pure
+        returns (bool found, bytes memory value, bool isString)
+    {
+        uint256 i = _skipWs(json, 0);
+        if (i >= json.length || json[i] != 0x7b) revert InvalidJsonData();
+        i = _skipWs(json, i + 1);
+
+        if (i < json.length && json[i] == 0x7d) {
+            i = _skipWs(json, i + 1);
+            if (i != json.length) revert InvalidJsonData();
+            return (false, "", false);
+        }
+
+        bytes32 targetHash = keccak256(targetKey);
+
+        while (true) {
+            bytes memory key;
+            (key, i) = _readJsonString(json, i);
+            for (uint256 k = 0; k < key.length; k++) {
+                if (key[k] == 0x5c) revert InvalidJsonData();
+            }
+            i = _skipWs(json, i);
+            if (i >= json.length || json[i] != 0x3a) revert InvalidJsonData();
+            i = _skipWs(json, i + 1);
+            if (i >= json.length) revert InvalidJsonData();
+
+            bytes memory val;
+            bool valIsString = false;
+            bytes1 c = json[i];
+            if (c == 0x22) {
+                (val, i) = _readJsonString(json, i);
+                valIsString = true;
+            } else if (c == 0x7b || c == 0x5b) {
+                uint256 start = i;
+                i = _skipNestedJson(json, i);
+                val = _slice(json, start, i);
+            } else {
+                uint256 start = i;
+                while (i < json.length) {
+                    bytes1 vc = json[i];
+                    if (vc == 0x2c || vc == 0x7d || vc == 0x20 || vc == 0x09 || vc == 0x0a || vc == 0x0d) {
+                        break;
+                    }
+                    i++;
+                }
+                if (i == start) revert InvalidJsonData();
+                val = _slice(json, start, i);
+            }
+
+            if (keccak256(key) == targetHash) {
+                if (found) revert InvalidJsonData();
+                found = true;
+                value = val;
+                isString = valIsString;
+            }
+
+            i = _skipWs(json, i);
+            if (i >= json.length) revert InvalidJsonData();
+            if (json[i] == 0x2c) {
+                i = _skipWs(json, i + 1);
+                continue;
+            }
+            if (json[i] == 0x7d) {
+                i = _skipWs(json, i + 1);
+                if (i != json.length) revert InvalidJsonData();
+                return (found, value, isString);
+            }
+            revert InvalidJsonData();
+        }
     }
 
     // -------------------------------------------------------------------------

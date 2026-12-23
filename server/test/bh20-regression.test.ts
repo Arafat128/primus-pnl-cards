@@ -8,7 +8,9 @@ import type { AppConfig } from "../src/config.js";
 import type { ChainService } from "../src/chain.js";
 import type { PrimusService } from "../src/primus.js";
 import { AtomicJsonMetadataStore } from "../src/store.js";
-import { VENUE_TEMPLATES, PRESET_TRADERS } from "../src/templates.js";
+import { VENUE_TEMPLATES, PRESET_TRADERS, HYPERLIQUID_RESPONSE_RESOLVES } from "../src/templates.js";
+import { extractHyperliquidClaims } from "../src/primus.js";
+import type { PrimusAttestation } from "../src/types.js";
 import { createRateLimiter, sanitizeLabel, ValidationError } from "../src/security.js";
 import type { OnChainReceipt } from "../src/types.js";
 
@@ -109,6 +111,34 @@ describe("BH-20 audit regression tests", () => {
     expect(okx).toBeDefined();
     const pnlResolve = okx!.responseResolves.find((r) => r.keyName === "pnl");
     expect(pnlResolve?.parsePath).toBe("$.data[0].upl");
+  });
+
+  it("P-1: Hyperliquid template attests $.assetPositions so unrealized PnL can be summed", () => {
+    const hl = VENUE_TEMPLATES.find((t) => t.id === "hyperliquid-clearinghouse");
+    expect(hl).toBeDefined();
+    expect(hl!.responseResolves).toEqual(HYPERLIQUID_RESPONSE_RESOLVES);
+    const positions = hl!.responseResolves.find((r) => r.keyName === "assetPositions");
+    expect(positions?.parsePath).toBe("$.assetPositions");
+    expect(hl!.responseResolves.some((r) => r.keyName === "pnl")).toBe(false);
+  });
+
+  it("P-1: extractHyperliquidClaims sums attested position unrealizedPnl instead of defaulting to 0", () => {
+    const att = {
+      data: JSON.stringify({
+        accountValue: "13109.482328",
+        withdrawable: "13104.514502",
+        totalNtlPos: "100.02765",
+        totalMarginUsed: "4.967826",
+        pnl: "999999",
+        assetPositions: [
+          { type: "oneWay", position: { coin: "ETH", unrealizedPnl: "-0.0134" } },
+          { type: "oneWay", position: { coin: "BTC", unrealizedPnl: "12.500000" } },
+        ],
+      }),
+    } as PrimusAttestation;
+    const claims = extractHyperliquidClaims(att);
+    expect(claims.accountValueUsd).toBe("13109.482328");
+    expect(claims.pnlUsd).toBe("12.4866");
   });
 
   it("W3-02: all preset trader labels pass sanitizeLabel cleanly", () => {

@@ -48,11 +48,12 @@ contract PnLReceiptRegistryTest is Test {
         pure
         returns (Attestation memory att)
     {
-        AttNetworkResponseResolve[] memory resolves = new AttNetworkResponseResolve[](4);
+        AttNetworkResponseResolve[] memory resolves = new AttNetworkResponseResolve[](5);
         resolves[0] = AttNetworkResponseResolve("accountValue", "", "$.marginSummary.accountValue");
         resolves[1] = AttNetworkResponseResolve("totalNtlPos", "", "$.marginSummary.totalNtlPos");
         resolves[2] = AttNetworkResponseResolve("withdrawable", "", "$.withdrawable");
         resolves[3] = AttNetworkResponseResolve("totalMarginUsed", "", "$.marginSummary.totalMarginUsed");
+        resolves[4] = AttNetworkResponseResolve("assetPositions", "json", "$.assetPositions");
 
         Attestor[] memory attestors = new Attestor[](1);
         attestors[0] = Attestor(address(0x5Ed3176045F68617B0958a61ac1868875C98C14d), "https://primuslabs.xyz");
@@ -121,7 +122,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             (NOW_TS - 30) * 1000, // millisecond timestamp as returned by Primus
-            '{"accountValue":"2619691.93","totalMarginUsed":"477.86","totalNtlPos":"0.0","withdrawable":"2619214.06"}'
+            '{"accountValue":"2619691.93","totalMarginUsed":"477.86","totalNtlPos":"0.0","withdrawable":"2619214.06","assetPositions":[]}'
         );
 
         // Relayer can submit a Hyperliquid receipt because att.recipient == body.user
@@ -169,7 +170,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"1000.00"}'
+            '{"accountValue":"1000.00","assetPositions":[]}'
         );
         vm.expectRevert("Invalid Primus signature");
         registry.anchorReceipt(att);
@@ -193,7 +194,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             oldTs * 1000,
-            '{"accountValue":"1000.00"}'
+            '{"accountValue":"1000.00","assetPositions":[]}'
         );
         vm.expectRevert(abi.encodeWithSelector(PnLReceiptRegistry.ProofExpired.selector, oldTs, NOW_TS));
         registry.anchorReceipt(att);
@@ -205,7 +206,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             futureTs,
-            '{"accountValue":"1000.00"}'
+            '{"accountValue":"1000.00","assetPositions":[]}'
         );
         vm.expectRevert(abi.encodeWithSelector(PnLReceiptRegistry.FutureTimestamp.selector, futureTs, NOW_TS));
         registry.anchorReceipt(att);
@@ -216,7 +217,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"1000.00"}'
+            '{"accountValue":"1000.00","assetPositions":[]}'
         );
         registry.anchorReceipt(att);
         bytes32 proofHash = registry.computeProofHash(att);
@@ -230,7 +231,7 @@ contract PnLReceiptRegistryTest is Test {
             ATTACKER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"2619691.93"}'
+            '{"accountValue":"2619691.93","assetPositions":[]}'
         );
         vm.expectRevert(
             abi.encodeWithSelector(PnLReceiptRegistry.UnauthorizedRecipient.selector, TRADER, ATTACKER)
@@ -257,7 +258,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"1000.00"}'
+            '{"accountValue":"1000.00","assetPositions":[]}'
         );
         att.reponseResolve[0].parsePath = "$.spoofed.path";
         vm.expectRevert(PnLReceiptRegistry.InvalidResponseResolve.selector);
@@ -270,7 +271,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"100","accountValue":"999999"}'
+            '{"accountValue":"100","accountValue":"999999","assetPositions":[]}'
         );
         vm.expectRevert(PnLReceiptRegistry.InvalidJsonData.selector);
         registry.anchorReceipt(dup);
@@ -280,7 +281,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"100"}garbage'
+            '{"accountValue":"100","assetPositions":[]}garbage'
         );
         vm.expectRevert(PnLReceiptRegistry.InvalidJsonData.selector);
         registry.anchorReceipt(trailing);
@@ -290,7 +291,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"100;injected"}'
+            '{"accountValue":"100;injected","assetPositions":[]}'
         );
         vm.expectRevert(PnLReceiptRegistry.InvalidMetricValue.selector);
         registry.anchorReceipt(badMetric);
@@ -301,12 +302,13 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"note":"escaped \\"quote\\"","meta":{"nested":[1,2,{"a":"b"}]},"accountValue":"5555.55","pnl":"-123.45"}'
+            '{"note":"escaped \\"quote\\"","meta":{"nested":[1,2,{"a":"b"}]},"accountValue":"5555.55","pnl":"-123.45","assetPositions":[{"type":"oneWay","position":{"coin":"ETH","unrealizedPnl":"-12.34"}},{"type":"oneWay","position":{"coin":"BTC","unrealizedPnl":"20.50"}}]}'
         );
         uint256 id = registry.anchorReceipt(att);
         PnLReceiptRegistry.PnLReceipt memory r = registry.getReceipt(id);
         assertEq(r.accountValueUsd, "5555.55");
-        assertEq(r.pnlUsd, "-123.45");
+        // Unbound top-level `pnl` is ignored; attested position PnL is summed instead.
+        assertEq(r.pnlUsd, "8.16");
     }
 
     function testGetReceiptRevertsNotFoundAndPaginationWorks() public {
@@ -317,7 +319,7 @@ contract PnLReceiptRegistryTest is Test {
             TRADER,
             "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
             NOW_TS * 1000,
-            '{"accountValue":"1234.56"}'
+            '{"accountValue":"1234.56","assetPositions":[]}'
         );
         registry.anchorReceipt(att);
 
