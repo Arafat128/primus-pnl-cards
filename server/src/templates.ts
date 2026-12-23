@@ -1,6 +1,17 @@
-import type { PresetTrader, VenueTemplate } from "./types.js";
+import type { AttNetworkResponseResolve, PresetTrader, VenueTemplate } from "./types.js";
 
 export const HYPERLIQUID_INFO_URL = "https://api.hyperliquid.xyz/info";
+
+// Hyperliquid clearinghouseState has no top-level PnL field. Unrealized PnL is
+// carried on each `assetPositions[].position.unrealizedPnl` entry and summed
+// after attestation.
+export const HYPERLIQUID_RESPONSE_RESOLVES: AttNetworkResponseResolve[] = [
+  { keyName: "accountValue", parseType: "json", parsePath: "$.marginSummary.accountValue" },
+  { keyName: "totalNtlPos", parseType: "json", parsePath: "$.marginSummary.totalNtlPos" },
+  { keyName: "withdrawable", parseType: "json", parsePath: "$.withdrawable" },
+  { keyName: "totalMarginUsed", parseType: "json", parsePath: "$.marginSummary.totalMarginUsed" },
+  { keyName: "assetPositions", parseType: "json", parsePath: "$.assetPositions" },
+];
 
 export const PRESET_TRADERS: PresetTrader[] = [
   {
@@ -30,7 +41,7 @@ export const VENUE_TEMPLATES: VenueTemplate[] = [
     name: "Hyperliquid Perps Account Snapshot",
     mode: "live-backend",
     description:
-      "Live server-side Primus zkTLS proof against Hyperliquid Info API (clearinghouseState). Cryptographically binds the trader wallet address, account equity, withdrawable balance, notional exposure, and margin usage.",
+      "Live server-side Primus zkTLS proof against Hyperliquid Info API (clearinghouseState). Cryptographically binds the trader wallet address, account equity, unrealized PnL, withdrawable balance, notional exposure, and margin usage.",
     endpoint: HYPERLIQUID_INFO_URL,
     method: "POST",
     requiresAuth: false,
@@ -38,12 +49,7 @@ export const VENUE_TEMPLATES: VenueTemplate[] = [
       type: "clearinghouseState",
       user: "0xdfc24b077bc1425ad1dea75bcb6f8158e10df303",
     },
-    responseResolves: [
-      { keyName: "accountValue", parseType: "json", parsePath: "$.marginSummary.accountValue" },
-      { keyName: "totalNtlPos", parseType: "json", parsePath: "$.marginSummary.totalNtlPos" },
-      { keyName: "withdrawable", parseType: "json", parsePath: "$.withdrawable" },
-      { keyName: "totalMarginUsed", parseType: "json", parsePath: "$.marginSummary.totalMarginUsed" },
-    ],
+    responseResolves: HYPERLIQUID_RESPONSE_RESOLVES,
   },
   {
     id: "binance-futures-pnl",

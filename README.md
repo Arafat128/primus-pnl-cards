@@ -6,6 +6,7 @@ Receipt-backed cryptographic trader equity & PnL cards powered by **Primus zkTLS
 
 - **`contracts/`** — Foundry smart contract `PnLReceiptRegistry.sol` verifying Primus attestations on-chain via the official BSC Testnet Primus verifier (`0x094CF04C4e59f30773FFeC1bb467f92B8D5904Ad`).
   - Enforces allowed venue URLs (Hyperliquid Info API + Binance/OKX/Bybit CEX extension templates).
+  - Hyperliquid receipts attest `$.assetPositions` and store unrealized PnL as the sum of each position's `unrealizedPnl` (the clearinghouse payload has no top-level `pnl` field).
   - Binds `att.recipient` strictly to the Hyperliquid `user` address inside the attested `POST` JSON body (and requires `msg.sender == att.recipient` for private CEX proofs).
   - Enforces timestamp freshness (`1h` max age, `5m` future skew) and replay protection (`usedProofs`).
 - **`server/`** — TypeScript + Express + `viem` + `@primuslabs/zktls-core-sdk` API with strict CORS allowlist, rate limiting, per-address locking, serialized relayer nonce queue, on-chain receipt verification, and atomic JSON metadata storage.

@@ -1,7 +1,7 @@
 import { PrimusCoreTLS } from "@primuslabs/zktls-core-sdk";
 import { encodeAbiParameters, keccak256 } from "viem";
 import type { PrimusAttestation } from "./types.js";
-import { HYPERLIQUID_INFO_URL } from "./templates.js";
+import { HYPERLIQUID_INFO_URL, HYPERLIQUID_RESPONSE_RESOLVES } from "./templates.js";
 import {
   parseUint64Timestamp,
   validateEthAddress,
@@ -92,6 +92,102 @@ export function normalizeAttestationForChain(att: PrimusAttestation): PrimusAtte
   };
 }
 
+function parseJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw || "{}");
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    throw new ValidationError("Attestation data is not valid JSON", 502);
+  }
+  throw new ValidationError("Attestation data is not valid JSON", 502);
+}
+
+function metricString(value: unknown): string | null {
+  if (typeof value === "string" && value.trim().length > 0) return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function parseAssetPositions(raw: unknown): unknown[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string" && raw.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      throw new ValidationError("Attestation assetPositions is not valid JSON", 502);
+    }
+  }
+  throw new ValidationError("Attestation is missing Hyperliquid assetPositions", 502);
+}
+
+const PNL_DECIMALS = 12;
+const PNL_SCALE = 10n ** BigInt(PNL_DECIMALS);
+const MAX_HL_POSITIONS = 512;
+const MAX_METRIC_LEN = 48;
+const DECIMAL_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)$/;
+
+function parseSignedDecimalScaled(raw: string): bigint {
+  if (raw.length === 0 || raw.length > MAX_METRIC_LEN || !DECIMAL_RE.test(raw)) {
+    throw new ValidationError("Hyperliquid unrealizedPnl is not a valid decimal", 502);
+  }
+  let sign = 1n;
+  let body = raw;
+  if (body.startsWith("-")) {
+    sign = -1n;
+    body = body.slice(1);
+  } else if (body.startsWith("+")) {
+    body = body.slice(1);
+  }
+  const dotIdx = body.indexOf(".");
+  const intStr = dotIdx === -1 ? body : body.slice(0, dotIdx);
+  const fracStr = dotIdx === -1 ? "" : body.slice(dotIdx + 1);
+  if (fracStr.length > PNL_DECIMALS) {
+    throw new ValidationError("Hyperliquid unrealizedPnl exceeds 12 decimal places", 502);
+  }
+  const intPart = intStr.length > 0 ? BigInt(intStr) : 0n;
+  const fracPart = fracStr.length > 0 ? BigInt(fracStr.padEnd(PNL_DECIMALS, "0")) : 0n;
+  return sign * (intPart * PNL_SCALE + fracPart);
+}
+
+function formatScaledDecimal(total: bigint): string {
+  if (total === 0n) return "0";
+  const negative = total < 0n;
+  const abs = negative ? -total : total;
+  const intPart = abs / PNL_SCALE;
+  const fracPart = abs % PNL_SCALE;
+  if (fracPart === 0n) {
+    return negative ? `-${intPart}` : `${intPart}`;
+  }
+  const fracStr = fracPart.toString().padStart(PNL_DECIMALS, "0").replace(/0+$/, "");
+  return negative ? `-${intPart}.${fracStr}` : `${intPart}.${fracStr}`;
+}
+
+export function sumHyperliquidUnrealizedPnl(assetPositions: unknown): string {
+  const positions = parseAssetPositions(assetPositions);
+  if (positions.length > MAX_HL_POSITIONS) {
+    throw new ValidationError("Hyperliquid assetPositions exceeds maximum supported count", 502);
+  }
+  let total = 0n;
+  for (const entry of positions) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new ValidationError("Hyperliquid assetPositions entry is invalid", 502);
+    }
+    const position = (entry as Record<string, unknown>).position;
+    if (!position || typeof position !== "object" || Array.isArray(position)) {
+      throw new ValidationError("Hyperliquid assetPositions entry is missing position", 502);
+    }
+    const pnlRaw = metricString((position as Record<string, unknown>).unrealizedPnl);
+    if (pnlRaw === null) {
+      throw new ValidationError("Hyperliquid position is missing unrealizedPnl", 502);
+    }
+    total += parseSignedDecimalScaled(pnlRaw);
+  }
+  return formatScaledDecimal(total);
+}
+
 export function extractHyperliquidClaims(att: PrimusAttestation): {
   accountValueUsd: string;
   withdrawableUsd: string;
@@ -99,27 +195,14 @@ export function extractHyperliquidClaims(att: PrimusAttestation): {
   totalMarginUsedUsd: string;
   pnlUsd: string;
 } {
-  let parsed: Record<string, unknown> = {};
-  try {
-    const raw = JSON.parse(att.data || "{}");
-    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      parsed = raw as Record<string, unknown>;
-    }
-  } catch {
-    throw new ValidationError("Attestation data is not valid JSON", 502);
-  }
-  const strOrZero = (k: string): string => {
-    const v = parsed[k];
-    if (typeof v === "string" && v.trim().length > 0) return v.trim();
-    if (typeof v === "number" && Number.isFinite(v)) return String(v);
-    return "0";
-  };
+  const parsed = parseJsonObject(att.data || "{}");
+  const strOrZero = (k: string): string => metricString(parsed[k]) ?? "0";
   return {
     accountValueUsd: strOrZero("accountValue"),
     withdrawableUsd: strOrZero("withdrawable"),
     totalNtlPosUsd: strOrZero("totalNtlPos"),
     totalMarginUsedUsd: strOrZero("totalMarginUsed"),
-    pnlUsd: strOrZero("pnl"),
+    pnlUsd: sumHyperliquidUnrealizedPnl(parsed.assetPositions),
   };
 }
 
@@ -171,12 +254,7 @@ export class LivePrimusService implements PrimusService {
       }),
     };
 
-    const responseResolves = [
-      { keyName: "accountValue", parseType: "json", parsePath: "$.marginSummary.accountValue" },
-      { keyName: "totalNtlPos", parseType: "json", parsePath: "$.marginSummary.totalNtlPos" },
-      { keyName: "withdrawable", parseType: "json", parsePath: "$.withdrawable" },
-      { keyName: "totalMarginUsed", parseType: "json", parsePath: "$.marginSummary.totalMarginUsed" },
-    ];
+    const responseResolves = HYPERLIQUID_RESPONSE_RESOLVES;
 
     const attRequest = sdk.generateRequestParams(request, responseResolves, trader);
     const algorithmType = process.env.PRIMUS_ATT_MODE === "mpctls" ? "mpctls" : "proxytls";

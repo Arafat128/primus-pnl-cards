@@ -27,9 +27,11 @@ export function buildCardSvgString(receipt: ReceiptCardData): string {
   const title = receipt.traderLabel || shortAddr(receipt.trader);
   const equity = formatUsd(receipt.accountValueUsd);
   const pnlNum = Number(receipt.pnlUsd || "0");
-  const hasPnl = Number.isFinite(pnlNum) && pnlNum !== 0;
-  const pnlText = hasPnl ? `${pnlNum > 0 ? "+" : ""}${formatUsd(receipt.pnlUsd)}` : "SNAPSHOT";
-  const pnlColor = !hasPnl ? "#38bdf8" : pnlNum >= 0 ? "#10b981" : "#f43f5e";
+  const pnlKnown = Number.isFinite(pnlNum);
+  const pnlText = !pnlKnown
+    ? "—"
+    : `${pnlNum > 0 ? "+" : ""}${formatUsd(receipt.pnlUsd)}`;
+  const pnlColor = !pnlKnown ? "#38bdf8" : pnlNum > 0 ? "#10b981" : pnlNum < 0 ? "#f43f5e" : "#38bdf8";
   const withdrawable = receipt.withdrawableUsd ? formatUsd(receipt.withdrawableUsd) : "—";
   const notional = receipt.totalNtlPosUsd ? formatUsd(receipt.totalNtlPosUsd) : "—";
   const marginUsed = receipt.totalMarginUsedUsd ? formatUsd(receipt.totalMarginUsedUsd) : "—";
@@ -95,8 +97,9 @@ export function PnLCard({
   const [exportErr, setExportErr] = useState<string | null>(null);
 
   const pnlNum = Number(receipt.pnlUsd || "0");
-  const hasPnl = Number.isFinite(pnlNum) && pnlNum !== 0;
-  const pnlPositive = pnlNum >= 0;
+  const pnlKnown = Number.isFinite(pnlNum);
+  const pnlPositive = pnlNum > 0;
+  const pnlNegative = pnlNum < 0;
 
   async function handleCopyShareLink() {
     setExportErr(null);
@@ -192,16 +195,18 @@ export function PnLCard({
           </p>
           <p
             className={`mt-1 font-mono text-lg font-bold tabular-nums ${
-              !hasPnl
+              !pnlKnown
                 ? "text-sky-300"
                 : pnlPositive
                   ? "text-emerald-400"
-                  : "text-rose-400"
+                  : pnlNegative
+                    ? "text-rose-400"
+                    : "text-sky-300"
             }`}
           >
-            {hasPnl
-              ? `${pnlPositive ? "+" : ""}${formatUsd(receipt.pnlUsd)}`
-              : "EQUITY SNAPSHOT"}
+            {!pnlKnown
+              ? "—"
+              : `${pnlPositive ? "+" : ""}${formatUsd(receipt.pnlUsd)}`}
           </p>
         </div>
       </div>

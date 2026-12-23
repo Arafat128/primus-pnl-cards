@@ -38,6 +38,7 @@ function makeSampleAttestation(): PrimusAttestation {
       withdrawable: "2619214.06",
       totalNtlPos: "0.0",
       totalMarginUsed: "477.86",
+      assetPositions: [],
     }),
     attConditions: '[{"op":"REVEAL_STRING","field":"$.marginSummary.accountValue","reveal_id":"accountValue"}]',
     timestamp: Date.now(),

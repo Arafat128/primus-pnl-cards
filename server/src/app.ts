@@ -77,7 +77,7 @@ export function createApp(deps: AppDeps): Express {
     })
   );
   app.use(createStrictCorsMiddleware(config.corsOrigins));
-  app.use(express.json({ limit: "128kb" }));
+  app.use(express.json({ limit: "256kb" }));
 
   const proveLimiter = createRateLimiter(config.rateLimitWindowMs, config.rateLimitMax);
   const traderLock = new KeyedLock();
